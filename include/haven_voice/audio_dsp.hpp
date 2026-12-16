@@ -17,6 +17,9 @@ void apply_broadcast_mastering(std::vector<float>& pcm, int sample_rate = 24000)
 // Trims excessive leading/trailing digital silence while leaving natural breath padding.
 void trim_silence(std::vector<float>& pcm, int sample_rate = 24000, float threshold = 0.004f);
 
+// Applies short raised-cosine fade-in and fade-out at buffer boundaries to eliminate splice clicks.
+void apply_edge_fades(std::vector<float>& pcm, size_t fade_samples = 96);
+
 // Encodes mono float32 PCM [-1, 1] into a complete 16-bit PCM RIFF/WAV byte buffer.
 std::vector<uint8_t> encode_wav_16bit(const std::vector<float>& pcm, int sample_rate = 24000);
 

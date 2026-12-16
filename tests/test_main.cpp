@@ -6,6 +6,7 @@
 #include "haven_voice/voice_bank.hpp"
 #include "haven_voice/voice_engine.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -27,30 +28,51 @@ int main() {
         "*smiles softly* Hey Daniel! Welcome to Sanctuary. [SCENE: living room | nude | relaxing] [SELFIE: smiling]");
     check(clean == "Hey Daniel! Welcome to Sanctuary.", "Sanitize RP actions & inline tags -> '" + clean + "'");
 
-    // 2. Number, year, and unit normalization
-    std::string norm = haven_voice::normalize_english_text("In 2026 we run at 24kHz and 100% local.");
+    // 2. Number, year, tech & unit normalization
+    std::string norm = haven_voice::normalize_english_text("In 2026 C++, C#, and .NET run at 24kHz and 100% local on haven.cpp.");
     check(norm.find("twenty twenty six") != std::string::npos &&
+          norm.find("C plus plus") != std::string::npos &&
+          norm.find("C sharp") != std::string::npos &&
+          norm.find("dot net") != std::string::npos &&
           norm.find("twenty four kilohertz") != std::string::npos &&
           norm.find("one hundred percent") != std::string::npos,
-          "Normalize years/units -> '" + norm + "'");
+          "Normalize years/tech/units -> '" + norm + "'");
 
-    // 3. Kokoro v1.0 Misaki IPA token encoding
+    // 3. Kokoro v1.0 Misaki IPA token encoding & stress placement
     auto enc = haven_voice::encode_kokoro_tokens("Hello Ash, Haven Voice is online!");
     check(enc.tokens.size() > 10 && enc.tokens.front() == 0 && enc.tokens.back() == 0 && !enc.ipa.empty(),
           "Kokoro Misaki IPA tokenization (tokens=" + std::to_string(enc.tokens.size()) + ")");
+
+    // 3b. Stress-aware phonology: 'hello' stresses 2nd syllable, 'voices' uses /ɪz/, 'bare-metal' splits words
+    auto enc_hello = haven_voice::encode_kokoro_tokens("hello");
+    check(enc_hello.ipa == "h\xC9\x99l\xCB\x88O", "Stress-accurate 'hello' -> '" + enc_hello.ipa + "'");
+    auto enc_voices = haven_voice::encode_kokoro_tokens("voices");
+    check(enc_voices.ipa.find("s\xC9\xAAz") != std::string::npos, "Sibilant plural 'voices' -> '" + enc_voices.ipa + "'");
+    auto enc_bare = haven_voice::encode_kokoro_tokens("bare-metal");
+    check(enc_bare.ipa.find(' ') != std::string::npos && enc_bare.ipa.find("\xC9\x9B\xC9\xB9") != std::string::npos,
+          "Hyphen split & -are vowel 'bare-metal' -> '" + enc_bare.ipa + "'");
+    auto enc_ellipsis = haven_voice::encode_kokoro_tokens("Hey babe...");
+    bool has_ellipsis_tok = std::find(enc_ellipsis.tokens.begin(), enc_ellipsis.tokens.end(), 10) != enc_ellipsis.tokens.end();
+    check(has_ellipsis_tok, "Native Kokoro ellipsis token (10) emitted for '...'");
 
     // 4. Sentence splitting for long passages
     std::string long_text = "First sentence is here and clear. Second sentence follows naturally with warmth! Third sentence finishes cleanly?";
     auto sents = haven_voice::split_sentences(long_text, 60);
     check(sents.size() == 3, "Sentence chunking split count=" + std::to_string(sents.size()));
 
-    // 5. Broadcast mastering & 16-bit WAV RIFF header
-    std::vector<float> sine(2400);
-    for (size_t i = 0; i < sine.size(); ++i)
-        sine[i] = 0.05f * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 24000.0f);
-    haven_voice::apply_broadcast_mastering(sine, 24000);
-    auto wav = haven_voice::encode_wav_16bit(sine, 24000);
-    check(wav.size() == 44 + sine.size() * 2 && wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F' &&
+    // 5. Broadcast mastering, C1 soft-knee smoothness & 16-bit WAV RIFF header
+    std::vector<float> ramp(2400);
+    for (size_t i = 0; i < ramp.size(); ++i)
+        ramp[i] = 0.05f * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 24000.0f);
+    haven_voice::apply_broadcast_mastering(ramp, 24000);
+    // Verify raised-cosine edge fades start/end at zero (zero click) and no sample exceeds -1 dBFS ceiling
+    float max_abs = 0.0f;
+    for (float s : ramp) max_abs = std::max(max_abs, std::fabs(s));
+    check(std::fabs(ramp.front()) < 1e-5f && std::fabs(ramp.back()) < 1e-5f && max_abs <= 0.90f,
+          "Zero-click edge fades & soft-knee ceiling (peak=" + std::to_string(max_abs) + ")");
+
+    auto wav = haven_voice::encode_wav_16bit(ramp, 24000);
+    check(wav.size() == 44 + ramp.size() * 2 && wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F' &&
           wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E',
           "Broadcast mastering & 24kHz WAV RIFF encoding (" + std::to_string(wav.size()) + " bytes)");
 

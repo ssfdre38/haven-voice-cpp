@@ -8,6 +8,10 @@
 #include <cstring>
 #include <thread>
 
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,8 +39,12 @@ constexpr size_t kSlotCreateEnv = 3;
 constexpr size_t kSlotCreateSession = 7;
 constexpr size_t kSlotRun = 9;
 constexpr size_t kSlotCreateSessionOptions = 10;
+constexpr size_t kSlotSetExecutionMode = 13;
+constexpr size_t kSlotEnableMemPattern = 16;
+constexpr size_t kSlotEnableCpuMemArena = 18;
 constexpr size_t kSlotSetGraphOptLevel = 23;
 constexpr size_t kSlotSetIntraOpThreads = 24;
+constexpr size_t kSlotSetInterOpThreads = 25;
 constexpr size_t kSlotSessionGetInputCount = 30;
 constexpr size_t kSlotSessionGetOutputCount = 31;
 constexpr size_t kSlotSessionGetInputName = 36;
@@ -55,6 +63,7 @@ constexpr size_t kSlotReleaseSession = 95;
 constexpr size_t kSlotReleaseValue = 96;
 constexpr size_t kSlotReleaseTensorTypeAndShapeInfo = 99;
 constexpr size_t kSlotReleaseSessionOptions = 100;
+constexpr size_t kSlotAddSessionConfigEntry = 130;
 
 struct OrtApiBaseRaw {
     void** (ORT_CALL *GetApi)(uint32_t version);
@@ -70,8 +79,12 @@ using FnCreateSession = void* (ORT_CALL *)(const void* env, const wchar_t* model
 using FnCreateSession = void* (ORT_CALL *)(const void* env, const char* model_path, const void* options, void** out);
 #endif
 using FnCreateSessionOptions = void* (ORT_CALL *)(void** out);
+using FnSetExecutionMode = void* (ORT_CALL *)(void* options, int mode);
+using FnEnableOptFlag = void* (ORT_CALL *)(void* options);
 using FnSetGraphOptLevel = void* (ORT_CALL *)(void* options, int level);
 using FnSetIntraOpThreads = void* (ORT_CALL *)(void* options, int threads);
+using FnSetInterOpThreads = void* (ORT_CALL *)(void* options, int threads);
+using FnAddSessionConfigEntry = void* (ORT_CALL *)(void* options, const char* key, const char* val);
 using FnSessionGetIoCount = void* (ORT_CALL *)(const void* sess, size_t* out);
 using FnSessionGetIoName = void* (ORT_CALL *)(const void* sess, size_t idx, void* allocator, char** out);
 using FnGetDefaultAllocator = void* (ORT_CALL *)(void** out);
@@ -234,18 +247,35 @@ bool OrtKokoroSession::load(
 
     auto create_env = reinterpret_cast<FnCreateEnv>(api_[kSlotCreateEnv]);
     auto create_opts = reinterpret_cast<FnCreateSessionOptions>(api_[kSlotCreateSessionOptions]);
-    auto set_threads = reinterpret_cast<FnSetIntraOpThreads>(api_[kSlotSetIntraOpThreads]);
+    auto set_exec_mode = reinterpret_cast<FnSetExecutionMode>(api_[kSlotSetExecutionMode]);
+    auto enable_mem_pattern = reinterpret_cast<FnEnableOptFlag>(api_[kSlotEnableMemPattern]);
+    auto enable_cpu_arena = reinterpret_cast<FnEnableOptFlag>(api_[kSlotEnableCpuMemArena]);
+    auto set_intra_threads = reinterpret_cast<FnSetIntraOpThreads>(api_[kSlotSetIntraOpThreads]);
+    auto set_inter_threads = reinterpret_cast<FnSetInterOpThreads>(api_[kSlotSetInterOpThreads]);
     auto set_opt = reinterpret_cast<FnSetGraphOptLevel>(api_[kSlotSetGraphOptLevel]);
+    auto add_cfg = reinterpret_cast<FnAddSessionConfigEntry>(api_[kSlotAddSessionConfigEntry]);
     auto create_sess = reinterpret_cast<FnCreateSession>(api_[kSlotCreateSession]);
     auto create_mem = reinterpret_cast<FnCreateCpuMemoryInfo>(api_[kSlotCreateCpuMemoryInfo]);
 
     if (!check_status(create_env(kOrtLoggingLevelWarning, "HavenVoice", &env_), error)) { unload(); return false; }
     if (!check_status(create_opts(&session_opts_), error)) { unload(); return false; }
 
+    // Empirical sweet spot for Kokoro-82M INT8 on multi-core x86_64: avoid SMT hyperthread contention
     int hw = static_cast<int>(std::thread::hardware_concurrency());
-    int threads = (intra_op_threads > 0) ? intra_op_threads : std::clamp(hw / 2, 2, 8);
-    if (!check_status(set_threads(session_opts_, threads), error)) { unload(); return false; }
+    int threads = (intra_op_threads > 0) ? intra_op_threads : std::clamp(hw / 3, 2, 6);
+    if (!check_status(set_exec_mode(session_opts_, 0 /* ORT_SEQUENTIAL */), error)) { unload(); return false; }
+    if (!check_status(enable_mem_pattern(session_opts_), error)) { unload(); return false; }
+    if (!check_status(enable_cpu_arena(session_opts_), error)) { unload(); return false; }
+    if (!check_status(set_intra_threads(session_opts_, threads), error)) { unload(); return false; }
+    if (!check_status(set_inter_threads(session_opts_, 1), error)) { unload(); return false; }
     if (!check_status(set_opt(session_opts_, kOrtEnableAll), error)) { unload(); return false; }
+    if (add_cfg) {
+        // Flush subnormal/denormal float32 values to zero (eliminates Xeon x86 microcode stalls in ISTFT vocoder)
+        // Disable busy-spinning so haven-voice coexists smoothly with haven-cpp & haven-diffusion without convoy stalls
+        std::string ignore_err;
+        check_status(add_cfg(session_opts_, "session.set_denormal_as_zero", "1"), ignore_err);
+        check_status(add_cfg(session_opts_, "session.intra_op.allow_spinning", "0"), ignore_err);
+    }
 
 #ifdef _WIN32
     std::wstring wpath = model_path.wstring();
@@ -268,6 +298,15 @@ bool OrtKokoroSession::run(
     std::vector<float>& out_audio,
     std::string& error) {
     std::lock_guard<std::mutex> lk(run_mutex_);
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64)
+    // Enable hardware FTZ (bit 15) + DAZ (bit 6) during inference to prevent denormal stalls
+    unsigned int prev_mxcsr = _mm_getcsr();
+    _mm_setcsr(prev_mxcsr | 0x8040u);
+    struct MxcsrGuard {
+        unsigned int saved;
+        ~MxcsrGuard() { _mm_setcsr(saved); }
+    } mxcsr_guard{prev_mxcsr};
+#endif
     if (!session_ || !api_ || !mem_info_) {
         error = "Kokoro ONNX session is not loaded.";
         return false;

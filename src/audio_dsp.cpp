@@ -45,6 +45,19 @@ void trim_silence(std::vector<float>& pcm, int sample_rate, float threshold) {
     }
 }
 
+void apply_edge_fades(std::vector<float>& pcm, size_t fade_samples) {
+    if (pcm.size() < 4 || fade_samples == 0) return;
+    constexpr float kPi = 3.14159265358979323846f;
+    const size_t n = std::min(fade_samples, pcm.size() / 4);
+    if (n < 2) return;
+    const float denom = static_cast<float>(n - 1);
+    for (size_t i = 0; i < n; ++i) {
+        float w = 0.5f * (1.0f - std::cos(kPi * static_cast<float>(i) / denom));
+        pcm[i] *= w;
+        pcm[pcm.size() - 1 - i] *= w;
+    }
+}
+
 void apply_broadcast_mastering(std::vector<float>& pcm, int sample_rate) {
     if (pcm.size() < 8) return;
 
@@ -66,19 +79,24 @@ void apply_broadcast_mastering(std::vector<float>& pcm, int sample_rate) {
         sum_sq += static_cast<double>(y) * static_cast<double>(y);
     }
 
-    // 2. Gentle -18 dBFS RMS loudness leveling + soft-knee tanh broadcast ceiling (-1 dBFS)
+    // 2. Gentle -18 dBFS RMS loudness leveling + C1-continuous soft-knee tanh ceiling (-1 dBFS)
     double rms = std::sqrt(sum_sq / static_cast<double>(pcm.size()));
     const float target_rms = 0.1259f; // -18 dBFS
     float gain = (rms > 1e-5) ? std::clamp(static_cast<float>(target_rms / rms), 0.35f, 3.5f) : 1.0f;
+    const float knee = 0.65f;
     const float ceiling = 0.891f; // -1 dBFS
+    const float headroom = ceiling - knee;
 
     for (float& s : pcm) {
         float v = s * gain;
-        if (std::fabs(v) > 0.65f) {
-            v = ceiling * std::tanh(v / ceiling);
+        float av = std::fabs(v);
+        if (av > knee) {
+            float shaped = knee + headroom * std::tanh((av - knee) / headroom);
+            v = (v >= 0.0f) ? shaped : -shaped;
         }
         s = std::clamp(v, -0.99f, 0.99f);
     }
+    apply_edge_fades(pcm, static_cast<size_t>(sample_rate / 250)); // 4ms de-click envelope
 }
 
 std::vector<uint8_t> encode_raw_pcm_16bit(const std::vector<float>& pcm) {

@@ -125,6 +125,20 @@ bool VoiceEngine::initialize(const VoiceEngineConfig& cfg, std::string& error) {
     if (!session_.load(ort_path_, model_path_, cfg.threads, error))
         return false;
 
+    // Fast 1-phoneme arena warmup pass so the very first speech request hits hot CPU caches & pre-allocated buffers
+    {
+        float eff = 1.0f;
+        std::array<float, VoiceBank::kStyleDim> warm_style{};
+        {
+            std::lock_guard<std::mutex> lk(bank_mutex_);
+            warm_style = bank_.resolve_style("af_heart", 1, 1.0f, eff);
+        }
+        std::vector<int64_t> warm_tokens = {0, 50, 51, 0}; // "hi"
+        std::vector<float> warm_out;
+        std::string warm_err;
+        session_.run(warm_tokens, warm_style.data(), 1.0f, warm_out, warm_err);
+    }
+
     return true;
 }
 
@@ -174,9 +188,10 @@ SynthesisResult VoiceEngine::synthesize(const SynthesisRequest& req) {
     }
 
     std::vector<std::vector<float>> chunks;
+    std::vector<size_t> gap_after;
     chunks.reserve(sentences.size());
+    gap_after.reserve(sentences.size());
     std::string all_ipa;
-    const size_t gap_samples = static_cast<size_t>(kSampleRate * 0.14); // 140ms natural breath pause
 
     for (const auto& sent : sentences) {
         auto encoded = encode_kokoro_tokens(sent);
@@ -199,7 +214,19 @@ SynthesisResult VoiceEngine::synthesize(const SynthesisRequest& req) {
             return res;
         }
         trim_silence(chunk_audio, kSampleRate, 0.003f);
-        if (!chunk_audio.empty()) chunks.push_back(std::move(chunk_audio));
+        apply_edge_fades(chunk_audio, 96); // 4ms raised-cosine splice protection
+        if (!chunk_audio.empty()) {
+            // Punctuation-aware natural breath pause between stitched chunks
+            double pause_sec = 0.14;
+            if (!sent.empty()) {
+                char end_ch = sent.back();
+                if (end_ch == '.' || end_ch == '!' || end_ch == '?') pause_sec = 0.18;
+                else if (end_ch == ',' || end_ch == ';' || end_ch == ':') pause_sec = 0.10;
+            }
+            if (sent.size() >= 3 && sent.compare(sent.size() - 3, 3, "...") == 0) pause_sec = 0.24;
+            chunks.push_back(std::move(chunk_audio));
+            gap_after.push_back(static_cast<size_t>(kSampleRate * pause_sec));
+        }
     }
 
     if (chunks.empty()) {
@@ -209,14 +236,17 @@ SynthesisResult VoiceEngine::synthesize(const SynthesisRequest& req) {
     }
 
     size_t total_samples = 0;
-    for (const auto& c : chunks) total_samples += c.size();
-    total_samples += (chunks.size() - 1) * gap_samples;
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        total_samples += chunks[i].size();
+        if (i + 1 < chunks.size()) total_samples += gap_after[i];
+    }
 
     res.pcm_24k.assign(total_samples, 0.0f);
     size_t off = 0;
     for (size_t i = 0; i < chunks.size(); ++i) {
         std::copy(chunks[i].begin(), chunks[i].end(), res.pcm_24k.begin() + static_cast<std::ptrdiff_t>(off));
-        off += chunks[i].size() + gap_samples;
+        off += chunks[i].size();
+        if (i + 1 < chunks.size()) off += gap_after[i];
     }
 
     if (req.apply_mastering && default_mastering_) {

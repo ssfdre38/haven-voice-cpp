@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(haven_voice VERSION 0.1.0 LANGUAGES CXX)
+project(haven_voice VERSION 1.0.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 

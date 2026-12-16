@@ -3,6 +3,7 @@
 // Shared OpenAI-Compatible /v1/audio/speech & /v1/audio/voices Runtime for Haven Server & Project Sanctuary
 
 #include "haven_voice/audio_dsp.hpp"
+#include "haven_voice/g2p.hpp"
 #include "haven_voice/voice_engine.hpp"
 
 #include <atomic>
@@ -114,12 +115,34 @@ bool json_get_string(const std::string& body, const std::string& key, std::strin
                                 else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned int>(h - 'A' + 10);
                             }
                             p += 4;
+                            // Handle UTF-16 surrogate pairs (e.g., emojis \uD83D\uDE0A) cleanly
+                            if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 <= body.size() && body[p] == '\\' && body[p + 1] == 'u') {
+                                unsigned int lo = 0;
+                                for (int k = 0; k < 4; ++k) {
+                                    char h = body[p + 2 + k];
+                                    lo <<= 4;
+                                    if (h >= '0' && h <= '9') lo |= static_cast<unsigned int>(h - '0');
+                                    else if (h >= 'a' && h <= 'f') lo |= static_cast<unsigned int>(h - 'a' + 10);
+                                    else if (h >= 'A' && h <= 'F') lo |= static_cast<unsigned int>(h - 'A' + 10);
+                                }
+                                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                                    p += 6;
+                                }
+                            }
                             if (cp < 0x80) val.push_back(static_cast<char>(cp));
                             else if (cp < 0x800) {
                                 val.push_back(static_cast<char>(0xC0 | (cp >> 6)));
                                 val.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                            } else {
-                                val.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                            } else if (cp < 0x10000) {
+                                if (cp < 0xD800 || cp > 0xDFFF) {
+                                    val.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                                    val.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                                    val.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                                }
+                            } else if (cp <= 0x10FFFF) {
+                                val.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                                val.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
                                 val.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
                                 val.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
                             }
@@ -363,8 +386,29 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
     // Optional Bearer API key check (skip for /health, /api/health, and /)
     if (api_key && !api_key->empty() && path != "/health" && path != "/api/health" && path != "/") {
         std::string hdrs = raw.substr(0, hdr_end);
-        std::string expected = "Bearer " + *api_key;
-        if (hdrs.find(expected) == std::string::npos) {
+        bool authed = false;
+        size_t line_start = 0;
+        while (line_start < hdrs.size()) {
+            size_t line_end = hdrs.find("\r\n", line_start);
+            if (line_end == std::string::npos) line_end = hdrs.size();
+            std::string line = hdrs.substr(line_start, line_end - line_start);
+            line_start = (line_end < hdrs.size()) ? (line_end + 2) : hdrs.size();
+            auto colon = line.find(':');
+            if (colon == std::string::npos) continue;
+            if (to_lower_ascii(line.substr(0, colon)) != "authorization") continue;
+            size_t v = colon + 1;
+            while (v < line.size() && (line[v] == ' ' || line[v] == '\t')) v++;
+            size_t ve = line.size();
+            while (ve > v && (line[ve - 1] == ' ' || line[ve - 1] == '\t' || line[ve - 1] == '\r')) ve--;
+            std::string val = line.substr(v, ve - v);
+            std::string expected = "Bearer " + *api_key;
+            if (val.size() == expected.size()) {
+                unsigned char diff = 0;
+                for (size_t idx = 0; idx < val.size(); ++idx) diff |= static_cast<unsigned char>(val[idx] ^ expected[idx]);
+                if (diff == 0) { authed = true; break; }
+            }
+        }
+        if (!authed) {
             send_json(client, 401, "Unauthorized", "{\"ok\":false,\"error\":\"Invalid or missing Bearer token.\"}");
             return;
         }
@@ -389,6 +433,19 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
         send_json(client, 200, "OK", build_health_json(*engine));
         return;
     }
+    if (method == "POST" && path == "/api/phonemize") {
+        std::string raw_txt;
+        if (!json_get_string(body, "input", raw_txt))
+            json_get_string(body, "text", raw_txt);
+        std::string clean = haven_voice::sanitize_spoken_text(raw_txt);
+        auto enc = haven_voice::encode_kokoro_tokens(clean);
+        std::ostringstream ss;
+        ss << "{\"ok\":true,\"clean\":\"" << json_escape(clean) << "\","
+           << "\"ipa\":\"" << json_escape(enc.ipa) << "\","
+           << "\"token_count\":" << enc.tokens.size() << "}";
+        send_json(client, 200, "OK", ss.str());
+        return;
+    }
     if (method == "POST" && (path == "/v1/audio/speech" || path == "/api/tts")) {
         haven_voice::SynthesisRequest sreq;
         if (!json_get_string(body, "input", sreq.text))
@@ -407,7 +464,10 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
 
         auto res = engine->synthesize(sreq);
         if (!res.ok) {
-            send_json(client, 500, "Internal Server Error", "{\"ok\":false,\"error\":\"" + json_escape(res.error) + "\"}");
+            bool is_empty_input = res.error.find("empty") != std::string::npos || res.error.find("No speakable") != std::string::npos;
+            send_json(client, is_empty_input ? 400 : 500,
+                      is_empty_input ? "Bad Request" : "Internal Server Error",
+                      "{\"ok\":false,\"error\":\"" + json_escape(res.error) + "\"}");
             return;
         }
 
