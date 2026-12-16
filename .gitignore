@@ -1,0 +1,12 @@
+build/
+out/
+dist/
+*.wav
+*.pcm
+*.exe
+*.dll
+*.so
+*.dylib
+.vs/
+.vscode/
+CMakeUserPresets.json
