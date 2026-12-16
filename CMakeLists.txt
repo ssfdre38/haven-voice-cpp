@@ -33,6 +33,8 @@ endif()
 add_compile_definitions(HAVEN_VOICE_VERSION="${PROJECT_VERSION}")
 
 add_library(haven_voice_core STATIC
+    src/cmudict.cpp
+    src/cmudict_data.cpp
     src/g2p.cpp
     src/voice_bank.cpp
     src/audio_dsp.cpp

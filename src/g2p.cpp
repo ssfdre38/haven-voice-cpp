@@ -2,6 +2,7 @@
 // ISO C++20 Clean-Room English G2P, Stress-Aware Phonology, Text Normalizer & Kokoro v1.0 Misaki IPA Tokenizer
 
 #include "haven_voice/g2p.hpp"
+#include "haven_voice/cmudict.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1161,16 +1162,25 @@ std::vector<std::string> word_to_arpabet(const std::string& word) {
     if (lower.empty()) return dst;
 
     const auto& lex = get_lexicon();
+    auto lookup_known = [&](const std::string& key, std::vector<std::string>& out) -> bool {
+        if (auto it = lex.find(key); it != lex.end()) {
+            out = it->second;
+            return true;
+        }
+        return lookup_cmudict(key, out);
+    };
+
+    // 1. Curated sovereign/tech lexicon & natural unstressed English function words
     if (auto it = lex.find(lower); it != lex.end()) {
         return it->second;
     }
 
-    // Standalone single letters ('C', 'F', 'X', etc. — 'a' and 'i' already matched kLex above)
+    // 2. Standalone single letters ('B', 'K', 'M', 'X', etc. — 'a' and 'i' already matched kLex above)
     if (lower.size() == 1 && is_ascii_alpha(lower[0])) {
         return spell_acronym(lower);
     }
 
-    // Auto-spell short ALL-CAPS consonant-only acronyms (e.g., HMB, GGUF, AVX, SSH, VPN, HTTP, RTX, PDF, PNG, DLL, EXE)
+    // 3. Auto-spell short ALL-CAPS consonant-only acronyms (e.g., HMB, GGUF, AVX, SSH, VPN, HTTP, RTX, PDF, PNG, DLL, EXE)
     if (word.size() >= 2 && word.size() <= 5) {
         bool all_upper = true;
         bool has_vowel = false;
@@ -1183,78 +1193,57 @@ std::vector<std::string> word_to_arpabet(const std::string& word) {
         }
     }
 
-    // Morphological suffix resolution against curated lexicon stems
+    // 4. Embedded 124,911-word CMU Pronouncing Dictionary (exact linguistic ARPAbet + stress digits)
+    if (lookup_cmudict(lower, dst)) {
+        return dst;
+    }
+
+    // 5. Morphological suffix resolution against BOTH kLex and CMUdict stems
     if (lower.size() > 2 && lower.ends_with("'s")) {
-        if (auto it = lex.find(lower.substr(0, lower.size() - 2)); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(lower.substr(0, lower.size() - 2), dst)) {
             append_plural_suffix(dst);
             return dst;
         }
     }
     if (lower.size() > 3 && lower.ends_with("ies")) {
-        if (auto it = lex.find(lower.substr(0, lower.size() - 3) + "y"); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(lower.substr(0, lower.size() - 3) + "y", dst)) {
             dst.push_back("Z");
             return dst;
         }
     }
     if (lower.size() > 3 && lower.ends_with("es")) {
-        if (auto it = lex.find(lower.substr(0, lower.size() - 2)); it != lex.end()) {
-            dst = it->second;
-            append_plural_suffix(dst);
-            return dst;
-        }
-        if (auto it = lex.find(lower.substr(0, lower.size() - 1)); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(lower.substr(0, lower.size() - 2), dst) ||
+            lookup_known(lower.substr(0, lower.size() - 1), dst)) {
             append_plural_suffix(dst);
             return dst;
         }
     }
     if (lower.size() > 2 && lower.ends_with("s") && !lower.ends_with("ss")) {
-        if (auto it = lex.find(lower.substr(0, lower.size() - 1)); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(lower.substr(0, lower.size() - 1), dst)) {
             append_plural_suffix(dst);
             return dst;
         }
     }
     if (lower.size() > 4 && lower.ends_with("ing")) {
         std::string stem = lower.substr(0, lower.size() - 3);
-        if (auto it = lex.find(stem); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(stem, dst) || lookup_known(stem + "e", dst) ||
+            (stem.size() >= 3 && stem[stem.size() - 1] == stem[stem.size() - 2] &&
+             lookup_known(stem.substr(0, stem.size() - 1), dst))) {
             dst.push_back("IH0");
             dst.push_back("NG");
             return dst;
-        }
-        if (auto it = lex.find(stem + "e"); it != lex.end()) {
-            dst = it->second;
-            dst.push_back("IH0");
-            dst.push_back("NG");
-            return dst;
-        }
-        if (stem.size() >= 3 && stem[stem.size() - 1] == stem[stem.size() - 2]) {
-            if (auto it = lex.find(stem.substr(0, stem.size() - 1)); it != lex.end()) {
-                dst = it->second;
-                dst.push_back("IH0");
-                dst.push_back("NG");
-                return dst;
-            }
         }
     }
     if (lower.size() > 3 && lower.ends_with("ed")) {
         std::string stem = lower.substr(0, lower.size() - 2);
-        if (auto it = lex.find(stem); it != lex.end()) {
-            dst = it->second;
-            append_past_tense_suffix(dst);
-            return dst;
-        }
-        if (auto it = lex.find(stem + "e"); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(stem, dst) || lookup_known(stem + "e", dst) ||
+            (stem.size() >= 3 && stem[stem.size() - 1] == stem[stem.size() - 2] &&
+             lookup_known(stem.substr(0, stem.size() - 1), dst))) {
             append_past_tense_suffix(dst);
             return dst;
         }
         if (lower.size() > 4 && lower.ends_with("ied")) {
-            if (auto it = lex.find(lower.substr(0, lower.size() - 3) + "y"); it != lex.end()) {
-                dst = it->second;
+            if (lookup_known(lower.substr(0, lower.size() - 3) + "y", dst)) {
                 dst.push_back("D");
                 return dst;
             }
@@ -1262,8 +1251,12 @@ std::vector<std::string> word_to_arpabet(const std::string& word) {
     }
     if (lower.size() > 4 && lower.ends_with("ly")) {
         std::string stem = lower.substr(0, lower.size() - 2);
-        if (auto it = lex.find(stem); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(stem, dst)) {
+            dst.push_back("L");
+            dst.push_back("IY0");
+            return dst;
+        }
+        if (lower.size() > 5 && lower.ends_with("ily") && lookup_known(lower.substr(0, lower.size() - 3) + "y", dst)) {
             dst.push_back("L");
             dst.push_back("IY0");
             return dst;
@@ -1271,14 +1264,26 @@ std::vector<std::string> word_to_arpabet(const std::string& word) {
     }
     if (lower.size() > 4 && lower.ends_with("er")) {
         std::string stem = lower.substr(0, lower.size() - 2);
-        if (auto it = lex.find(stem); it != lex.end()) {
-            dst = it->second;
+        if (lookup_known(stem, dst) || lookup_known(stem + "e", dst)) {
             dst.push_back("ER0");
             return dst;
         }
-        if (auto it = lex.find(stem + "e"); it != lex.end()) {
-            dst = it->second;
-            dst.push_back("ER0");
+    }
+    if (lower.size() > 5 && lower.ends_with("ness")) {
+        if (lookup_known(lower.substr(0, lower.size() - 4), dst)) {
+            dst.insert(dst.end(), {"N", "AH0", "S"});
+            return dst;
+        }
+    }
+    if (lower.size() > 5 && lower.ends_with("ful")) {
+        if (lookup_known(lower.substr(0, lower.size() - 3), dst)) {
+            dst.insert(dst.end(), {"F", "AH0", "L"});
+            return dst;
+        }
+    }
+    if (lower.size() > 5 && lower.ends_with("less")) {
+        if (lookup_known(lower.substr(0, lower.size() - 4), dst)) {
+            dst.insert(dst.end(), {"L", "AH0", "S"});
             return dst;
         }
     }

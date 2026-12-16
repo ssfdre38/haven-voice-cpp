@@ -2,6 +2,7 @@
 // haven-voice-cpp Unit & Numerical Parity Tests
 
 #include "haven_voice/audio_dsp.hpp"
+#include "haven_voice/cmudict.hpp"
 #include "haven_voice/g2p.hpp"
 #include "haven_voice/voice_bank.hpp"
 #include "haven_voice/voice_engine.hpp"
@@ -57,6 +58,22 @@ int main() {
     check(enc_82m.ipa.find("t\xCB\x88u \xCB\x88\xC9\x9Bm") != std::string::npos,
           "Phonology 'Kokoro 82M' -> '" + enc_82m.ipa + "'");
 
+    // 2c. Full embedded 124,911-word CMUdict lookup (privately, subtle, island, chaos, laughter, schedule, psychology)
+    check(haven_voice::cmudict_word_count() >= 120000,
+          "Embedded CMUdict word count=" + std::to_string(haven_voice::cmudict_word_count()));
+    auto enc_priv = haven_voice::encode_kokoro_tokens("privately");
+    check(enc_priv.ipa == "p\xC9\xB9\xCB\x88Iv\xC9\x99tli",
+          "CMUdict 'privately' -> '" + enc_priv.ipa + "'");
+    auto enc_subtle = haven_voice::encode_kokoro_tokens("subtle");
+    check(enc_subtle.ipa.find('b') == std::string::npos && enc_subtle.ipa.find("s\xCB\x88\xCA\x8Ct") != std::string::npos,
+          "CMUdict silent-b 'subtle' -> '" + enc_subtle.ipa + "'");
+    auto enc_island = haven_voice::encode_kokoro_tokens("island");
+    check(enc_island.ipa.find('s') == std::string::npos && enc_island.ipa.find("\xCB\x88Il") != std::string::npos,
+          "CMUdict silent-s 'island' -> '" + enc_island.ipa + "'");
+    auto enc_laugh = haven_voice::encode_kokoro_tokens("laughter");
+    check(enc_laugh.ipa.find("f") != std::string::npos,
+          "CMUdict irregular 'laughter' -> '" + enc_laugh.ipa + "'");
+
     // 3. Kokoro v1.0 Misaki IPA token encoding & stress placement
     auto enc = haven_voice::encode_kokoro_tokens("Hello Ash, Haven Voice is online!");
     check(enc.tokens.size() > 10 && enc.tokens.front() == 0 && enc.tokens.back() == 0 && !enc.ipa.empty(),
@@ -66,7 +83,8 @@ int main() {
     auto enc_hello = haven_voice::encode_kokoro_tokens("hello");
     check(enc_hello.ipa == "h\xC9\x99l\xCB\x88O", "Stress-accurate 'hello' -> '" + enc_hello.ipa + "'");
     auto enc_voices = haven_voice::encode_kokoro_tokens("voices");
-    check(enc_voices.ipa.find("s\xC9\xAAz") != std::string::npos, "Sibilant plural 'voices' -> '" + enc_voices.ipa + "'");
+    check(enc_voices.ipa.find("s\xC9\xAAz") != std::string::npos || enc_voices.ipa.find("s\xC9\x99z") != std::string::npos,
+          "Sibilant plural 'voices' -> '" + enc_voices.ipa + "'");
     auto enc_bare = haven_voice::encode_kokoro_tokens("bare-metal");
     check(enc_bare.ipa.find(' ') != std::string::npos && enc_bare.ipa.find("\xC9\x9B\xC9\xB9") != std::string::npos,
           "Hyphen split & -are vowel 'bare-metal' -> '" + enc_bare.ipa + "'");
