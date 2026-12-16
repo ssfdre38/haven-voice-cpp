@@ -91,6 +91,24 @@ std::string int_to_words(int n) {
     return out;
 }
 
+std::string int_to_ordinal_words(int n) {
+    if (n <= 0) return int_to_words(n);
+    std::string base = int_to_words(n);
+    auto sp = base.rfind(' ');
+    std::string prefix = (sp == std::string::npos) ? "" : base.substr(0, sp + 1);
+    std::string last = (sp == std::string::npos) ? base : base.substr(sp + 1);
+
+    if (last == "one") return prefix + "first";
+    if (last == "two") return prefix + "second";
+    if (last == "three") return prefix + "third";
+    if (last == "five") return prefix + "fifth";
+    if (last == "eight") return prefix + "eighth";
+    if (last == "nine") return prefix + "ninth";
+    if (last == "twelve") return prefix + "twelfth";
+    if (last.size() >= 2 && last.back() == 'y') return prefix + last.substr(0, last.size() - 1) + "ieth";
+    return prefix + last + "th";
+}
+
 std::string number_to_words(const std::string& raw) {
     auto dot = raw.find('.');
     if (dot != std::string::npos) {
@@ -290,12 +308,31 @@ const std::unordered_map<std::string, std::vector<std::string>>& get_lexicon() {
         {"eighty", {"EY1", "T", "IY0"}}, {"ninety", {"N", "AY1", "N", "T", "IY0"}},
         {"hundred", {"HH", "AH1", "N", "D", "R", "AH0", "D"}}, {"thousand", {"TH", "AW1", "Z", "AH0", "N", "D"}},
         {"million", {"M", "IH1", "L", "Y", "AH0", "N"}}, {"billion", {"B", "IH1", "L", "Y", "AH0", "N"}},
+        {"trillion", {"T", "R", "IH1", "L", "Y", "AH0", "N"}},
         {"first", {"F", "ER1", "S", "T"}}, {"second", {"S", "EH1", "K", "AH0", "N", "D"}}, {"third", {"TH", "ER1", "D"}},
-        {"fourth", {"F", "AO1", "R", "TH"}}, {"fifth", {"F", "IH1", "F", "TH"}}, {"half", {"HH", "AE1", "F"}},
+        {"fourth", {"F", "AO1", "R", "TH"}}, {"fifth", {"F", "IH1", "F", "TH"}},
+        {"sixth", {"S", "IH1", "K", "S", "TH"}}, {"seventh", {"S", "EH1", "V", "AH0", "N", "TH"}},
+        {"eighth", {"EY1", "T", "TH"}}, {"ninth", {"N", "AY1", "N", "TH"}}, {"tenth", {"T", "EH1", "N", "TH"}},
+        {"eleventh", {"IH0", "L", "EH1", "V", "AH0", "N", "TH"}}, {"twelfth", {"T", "W", "EH1", "L", "F", "TH"}},
+        {"twentieth", {"T", "W", "EH1", "N", "T", "IY0", "AH0", "TH"}},
+        {"thirtieth", {"TH", "ER1", "T", "IY0", "AH0", "TH"}},
+        {"fortieth", {"F", "AO1", "R", "T", "IY0", "AH0", "TH"}},
+        {"fiftieth", {"F", "IH1", "F", "T", "IY0", "AH0", "TH"}},
+        {"sixtieth", {"S", "IH1", "K", "S", "T", "IY0", "AH0", "TH"}},
+        {"seventieth", {"S", "EH1", "V", "AH0", "N", "T", "IY0", "AH0", "TH"}},
+        {"eightieth", {"EY1", "T", "IY0", "AH0", "TH"}},
+        {"ninetieth", {"N", "AY1", "N", "T", "IY0", "AH0", "TH"}},
+        {"hundredth", {"HH", "AH1", "N", "D", "R", "AH0", "D", "TH"}},
+        {"thousandth", {"TH", "AW1", "Z", "AH0", "N", "D", "TH"}},
+        {"half", {"HH", "AE1", "F"}}, {"version", {"V", "ER1", "ZH", "AH0", "N"}},
         {"point", {"P", "OY1", "N", "T"}}, {"percent", {"P", "ER0", "S", "EH1", "N", "T"}},
         {"dollar", {"D", "AA1", "L", "ER0"}}, {"dollars", {"D", "AA1", "L", "ER0", "Z"}},
         {"cent", {"S", "EH1", "N", "T"}}, {"cents", {"S", "EH1", "N", "T", "S"}},
         {"hertz", {"HH", "ER1", "T", "S"}}, {"kilohertz", {"K", "IH1", "L", "AH0", "HH", "ER2", "T", "S"}},
+        {"megahertz", {"M", "EH1", "G", "AH0", "HH", "ER2", "T", "S"}},
+        {"gigahertz", {"G", "IH1", "G", "AH0", "HH", "ER2", "T", "S"}},
+        {"decibel", {"D", "EH1", "S", "AH0", "B", "EH2", "L"}},
+        {"decibels", {"D", "EH1", "S", "AH0", "B", "EH2", "L", "Z"}},
         {"megabytes", {"M", "EH1", "G", "AH0", "B", "AY2", "T", "S"}}, {"gigabytes", {"G", "IH1", "G", "AH0", "B", "AY2", "T", "S"}},
         {"kilobytes", {"K", "IH1", "L", "AH0", "B", "AY2", "T", "S"}}, {"terabytes", {"T", "EH1", "R", "AH0", "B", "AY2", "T", "S"}},
         {"milliseconds", {"M", "IH1", "L", "IH0", "S", "EH2", "K", "AH0", "N", "D", "Z"}},
@@ -358,7 +395,14 @@ const std::unordered_map<std::string, std::vector<std::string>>& get_lexicon() {
         {"pillow", {"P", "IH1", "L", "OW0"}}, {"blanket", {"B", "L", "AE1", "NG", "K", "IH0", "T"}},
         {"coffee", {"K", "AO1", "F", "IY0"}}, {"tea", {"T", "IY1"}}, {"wine", {"W", "AY1", "N"}},
         {"dinner", {"D", "IH1", "N", "ER0"}}, {"breakfast", {"B", "R", "EH1", "K", "F", "AH0", "S", "T"}},
-        {"movie", {"M", "UW1", "V", "IY0"}}, {"music", {"M", "Y", "UW1", "Z", "IH0", "K"}}, {"song", {"S", "AO1", "NG"}},
+        {"movie", {"M", "UW1", "V", "IY0"}}, {"video", {"V", "IH1", "D", "IY0", "OW2"}},
+        {"stereo", {"S", "T", "EH1", "R", "IY0", "OW2"}}, {"radio", {"R", "EY1", "D", "IY0", "OW2"}},
+        {"photo", {"F", "OW1", "T", "OW0"}}, {"scenario", {"S", "AH0", "N", "EH1", "R", "IY0", "OW2"}},
+        {"music", {"M", "Y", "UW1", "Z", "IH0", "K"}}, {"musical", {"M", "Y", "UW1", "Z", "IH0", "K", "AH0", "L"}},
+        {"song", {"S", "AO1", "NG"}}, {"tempo", {"T", "EH1", "M", "P", "OW0"}},
+        {"piano", {"P", "IY0", "AE1", "N", "OW0"}}, {"guitar", {"G", "IH0", "T", "AA1", "R"}},
+        {"acoustic", {"AH0", "K", "UW1", "S", "T", "IH0", "K"}}, {"demo", {"D", "EH1", "M", "OW0"}},
+        {"repo", {"R", "IY1", "P", "OW0"}}, {"turbo", {"T", "ER1", "B", "OW0"}}, {"echo", {"EH1", "K", "OW0"}},
         {"sound", {"S", "AW1", "N", "D"}}, {"audio", {"AO1", "D", "IY0", "OW2"}}, {"speech", {"S", "P", "IY1", "CH"}},
         {"voice", {"V", "OY1", "S"}}, {"vocal", {"V", "OW1", "K", "AH0", "L"}}, {"pitch", {"P", "IH1", "CH"}},
         {"tone", {"T", "OW1", "N"}}, {"melody", {"M", "EH1", "L", "AH0", "D", "IY0"}}, {"rhythm", {"R", "IH1", "DH", "AH0", "M"}},
@@ -466,9 +510,17 @@ const std::unordered_map<std::string, std::vector<std::string>>& get_lexicon() {
         {"sapi", {"S", "AE1", "P", "IY0"}}, {"rp", {"AA1", "R", "P", "IY1"}},
         {"id", {"AY1", "D", "IY1"}}, {"pin", {"P", "IH1", "N"}},
         {"hz", {"HH", "ER1", "T", "S"}}, {"khz", {"K", "IH1", "L", "AH0", "HH", "ER2", "T", "S"}},
+        {"mhz", {"M", "EH1", "G", "AH0", "HH", "ER2", "T", "S"}}, {"ghz", {"G", "IH1", "G", "AH0", "HH", "ER2", "T", "S"}},
         {"gb", {"G", "IH1", "G", "AH0", "B", "AY2", "T", "S"}}, {"mb", {"M", "EH1", "G", "AH0", "B", "AY2", "T", "S"}},
         {"kb", {"K", "IH1", "L", "AH0", "B", "AY2", "T", "S"}}, {"tb", {"T", "EH1", "R", "AH0", "B", "AY2", "T", "S"}},
-        {"ms", {"M", "IH1", "L", "IH0", "S", "EH2", "K", "AH0", "N", "D", "Z"}}
+        {"ms", {"M", "IH1", "L", "IH0", "S", "EH2", "K", "AH0", "N", "D", "Z"}},
+        {"db", {"D", "EH1", "S", "AH0", "B", "EH2", "L", "Z"}},
+        {"dbfs", {"D", "IY1", "B", "IY1", "EH1", "F", "EH1", "S"}},
+        {"lufs", {"L", "AH1", "F", "S"}}, {"bpm", {"B", "IY1", "P", "IY1", "EH1", "M"}},
+        {"midi", {"M", "IH1", "D", "IY0"}}, {"dit", {"D", "IY1", "AY1", "T", "IY1"}},
+        {"vae", {"V", "IY1", "EY1", "IY1"}}, {"ort", {"OW1", "AA1", "R", "T", "IY1"}},
+        {"io", {"AY1", "OW1"}}, {"mp3", {"EH1", "M", "P", "IY1", "TH", "R", "IY1"}},
+        {"flac", {"F", "L", "AE1", "K"}}, {"ogg", {"AA1", "G"}}, {"opus", {"OW1", "P", "AH0", "S"}}
     };
     return kLex;
 }
@@ -847,27 +899,105 @@ std::string normalize_english_text(const std::string& text) {
     replace_all_ci_word(pre, ".onnx", " dot onnx");
     replace_all_ci_word(pre, "t/s", "tokens per second");
 
-    // Step 3: expand currency ($), numbers, ordinals & units (kHz, Hz, %, GB, MB, KB, ms)
+    // Step 3: expand currency ($), version tags (v1.0.0), comma numbers, signed numbers, ordinals & units
     std::string out;
-    out.reserve(pre.size() + 48);
+    out.reserve(pre.size() + 64);
     size_t i = 0;
     const size_t n = pre.size();
+    auto ensure_leading_space = [&]() {
+        if (!out.empty() && is_ascii_alpha(out.back())) out.push_back(' ');
+    };
+    auto ensure_trailing_space_if_alpha = [&]() {
+        if (i < n && is_ascii_alpha(pre[i])) out.push_back(' ');
+    };
+
     while (i < n) {
+        // Currency ($50, $19.95, $82M, $5B, $100K)
         if (pre[i] == '$' && i + 1 < n && is_ascii_digit(pre[i + 1])) {
+            ensure_leading_space();
             i++;
             size_t start = i;
-            while (i < n && is_ascii_digit(pre[i])) i++;
-            int dollars = 0;
-            try { dollars = std::stoi(pre.substr(start, i - start)); } catch (...) {}
-            out += int_to_words(dollars) + (dollars == 1 ? " dollar" : " dollars");
+            std::string digits;
+            while (i < n && (is_ascii_digit(pre[i]) || (pre[i] == ',' && i + 3 < n && is_ascii_digit(pre[i + 1]) && is_ascii_digit(pre[i + 2]) && is_ascii_digit(pre[i + 3])))) {
+                if (pre[i] != ',') digits.push_back(pre[i]);
+                i++;
+            }
             if (i + 1 < n && pre[i] == '.' && is_ascii_digit(pre[i + 1])) {
+                size_t dot_pos = i;
                 i++;
                 size_t cs = i;
                 while (i < n && is_ascii_digit(pre[i])) i++;
+                // Check magnitude suffix right after decimal ($1.5M / $2.5B)
+                if (i < n && (pre[i] == 'M' || pre[i] == 'm' || pre[i] == 'B' || pre[i] == 'b' || pre[i] == 'K' || pre[i] == 'k' || pre[i] == 'T' || pre[i] == 't') &&
+                    (i + 1 == n || !is_ascii_alpha(pre[i + 1]))) {
+                    char mag = static_cast<char>(std::tolower(static_cast<unsigned char>(pre[i])));
+                    i++;
+                    std::string scale = (mag == 'k') ? "thousand" : (mag == 'm' ? "million" : (mag == 'b' ? "billion" : "trillion"));
+                    out += number_to_words(digits + "." + pre.substr(cs, i - 1 - cs)) + " " + scale + " dollars";
+                    ensure_trailing_space_if_alpha();
+                    continue;
+                }
+                int dollars = 0;
+                try { dollars = std::stoi(digits); } catch (...) {}
+                out += int_to_words(dollars) + (dollars == 1 ? " dollar" : " dollars");
                 int cents = 0;
                 try { cents = std::stoi(pre.substr(cs, std::min<size_t>(2, i - cs))); } catch (...) {}
                 if (cents > 0) out += " and " + int_to_words(cents) + (cents == 1 ? " cent" : " cents");
+                (void)dot_pos;
+                ensure_trailing_space_if_alpha();
+                continue;
             }
+            if (i < n && (pre[i] == 'M' || pre[i] == 'm' || pre[i] == 'B' || pre[i] == 'b' || pre[i] == 'K' || pre[i] == 'k' || pre[i] == 'T' || pre[i] == 't') &&
+                (i + 1 == n || !is_ascii_alpha(pre[i + 1]))) {
+                char mag = static_cast<char>(std::tolower(static_cast<unsigned char>(pre[i])));
+                i++;
+                std::string scale = (mag == 'k') ? "thousand" : (mag == 'm' ? "million" : (mag == 'b' ? "billion" : "trillion"));
+                int val = 0;
+                try { val = std::stoi(digits); } catch (...) {}
+                out += int_to_words(val) + " " + scale + " dollars";
+                ensure_trailing_space_if_alpha();
+                continue;
+            }
+            int dollars = 0;
+            try { dollars = std::stoi(digits); } catch (...) {}
+            out += int_to_words(dollars) + (dollars == 1 ? " dollar" : " dollars");
+            (void)start;
+            ensure_trailing_space_if_alpha();
+            continue;
+        }
+        // Version tags like v1.0, v1.0.0, v2.1.4 (only when 'v'/'V' starts a word and precedes digit + '.' + digit)
+        if ((pre[i] == 'v' || pre[i] == 'V') && (i == 0 || !is_ascii_alpha(pre[i - 1])) && i + 1 < n && is_ascii_digit(pre[i + 1])) {
+            size_t p = i + 1;
+            while (p < n && is_ascii_digit(pre[p])) p++;
+            if (p + 1 < n && pre[p] == '.' && is_ascii_digit(pre[p + 1])) {
+                ensure_leading_space();
+                out += "version ";
+                i++;
+                bool first_seg = true;
+                while (i < n && is_ascii_digit(pre[i])) {
+                    if (!first_seg) out += " point ";
+                    first_seg = false;
+                    size_t seg_s = i;
+                    while (i < n && is_ascii_digit(pre[i])) i++;
+                    int seg_v = 0;
+                    try { seg_v = std::stoi(pre.substr(seg_s, i - seg_s)); } catch (...) {}
+                    out += int_to_words(seg_v);
+                    if (i + 1 < n && pre[i] == '.' && is_ascii_digit(pre[i + 1])) {
+                        i++;
+                        continue;
+                    }
+                    break;
+                }
+                ensure_trailing_space_if_alpha();
+                continue;
+            }
+        }
+        // Signed negative numbers like -18 dB or -1.5 (NOT hyphenated identifiers like Kokoro-82M or GPT-4)
+        if (pre[i] == '-' && i + 1 < n && is_ascii_digit(pre[i + 1]) &&
+            (i == 0 || std::isspace(static_cast<unsigned char>(pre[i - 1])) || pre[i - 1] == '(' || pre[i - 1] == '=' || pre[i - 1] == ',')) {
+            ensure_leading_space();
+            out += "minus ";
+            i++;
             continue;
         }
         if (pre[i] == '&') {
@@ -876,16 +1006,70 @@ std::string normalize_english_text(const std::string& text) {
             continue;
         }
         if (is_ascii_digit(pre[i])) {
-            size_t start = i;
-            while (i < n && is_ascii_digit(pre[i])) i++;
-            if (i + 1 < n && pre[i] == '.' && is_ascii_digit(pre[i + 1])) {
-                i++;
-                while (i < n && is_ascii_digit(pre[i])) i++;
+            ensure_leading_space();
+            std::string num_str;
+            bool has_comma = false;
+            while (i < n) {
+                if (is_ascii_digit(pre[i])) {
+                    num_str.push_back(pre[i]);
+                    i++;
+                } else if (pre[i] == ',' && i + 3 < n &&
+                           is_ascii_digit(pre[i + 1]) && is_ascii_digit(pre[i + 2]) && is_ascii_digit(pre[i + 3]) &&
+                           (i + 4 == n || !is_ascii_digit(pre[i + 4]))) {
+                    has_comma = true;
+                    i++;
+                } else {
+                    break;
+                }
             }
-            std::string num_str = pre.substr(start, i - start);
+
+            // Multi-part dotted version without 'v' (e.g. 1.0.0 or 2.1.4)
+            if (!has_comma && i + 1 < n && pre[i] == '.' && is_ascii_digit(pre[i + 1])) {
+                size_t scan = i + 1;
+                while (scan < n && is_ascii_digit(pre[scan])) scan++;
+                if (scan + 1 < n && pre[scan] == '.' && is_ascii_digit(pre[scan + 1])) {
+                    int seg0 = 0;
+                    try { seg0 = std::stoi(num_str); } catch (...) {}
+                    out += int_to_words(seg0);
+                    while (i + 1 < n && pre[i] == '.' && is_ascii_digit(pre[i + 1])) {
+                        i++;
+                        size_t seg_s = i;
+                        while (i < n && is_ascii_digit(pre[i])) i++;
+                        int seg_v = 0;
+                        try { seg_v = std::stoi(pre.substr(seg_s, i - seg_s)); } catch (...) {}
+                        out += " point " + int_to_words(seg_v);
+                    }
+                    ensure_trailing_space_if_alpha();
+                    continue;
+                }
+                num_str.push_back('.');
+                i++;
+                while (i < n && is_ascii_digit(pre[i])) {
+                    num_str.push_back(pre[i]);
+                    i++;
+                }
+            }
+
+            // Ordinals glued to integers: 1st, 2nd, 3rd, 4th, 21st, 30th...
+            bool is_int = (num_str.find('.') == std::string::npos);
+            if (is_int && i + 2 <= n) {
+                std::string ord = to_lower_ascii(std::string_view(pre).substr(i, 2));
+                bool right_ok = (i + 2 == n || !is_ascii_alpha(pre[i + 2]));
+                if (right_ok && (ord == "st" || ord == "nd" || ord == "rd" || ord == "th")) {
+                    int val = 0;
+                    try { val = std::stoi(num_str); } catch (...) {}
+                    if (val > 0) {
+                        out += int_to_ordinal_words(val);
+                        i += 2;
+                        ensure_trailing_space_if_alpha();
+                        continue;
+                    }
+                }
+            }
+
             std::string spoken = number_to_words(num_str);
 
-            // Check trailing unit
+            // Check trailing unit (with optional single space)
             size_t u = i;
             while (u < n && pre[u] == ' ') u++;
             auto match_unit = [&](const char* unit_low, const char* expansion) -> bool {
@@ -894,13 +1078,20 @@ std::string normalize_english_text(const std::string& text) {
                     (u + ulen == n || !is_ascii_alpha(pre[u + ulen]))) {
                     out += spoken + " " + expansion;
                     i = u + ulen;
+                    ensure_trailing_space_if_alpha();
                     return true;
                 }
                 return false;
             };
-            if (u < n && pre[u] == '%') { out += spoken + " percent"; i = u + 1; continue; }
+            if (u < n && pre[u] == '%') { out += spoken + " percent"; i = u + 1; ensure_trailing_space_if_alpha(); continue; }
+            if (match_unit("ghz", "gigahertz")) continue;
+            if (match_unit("mhz", "megahertz")) continue;
             if (match_unit("khz", "kilohertz")) continue;
             if (match_unit("hz", "hertz")) continue;
+            if (match_unit("dbfs", "D B F S")) continue;
+            if (match_unit("lufs", "lufs")) continue;
+            if (match_unit("db", "decibels")) continue;
+            if (match_unit("bpm", "B P M")) continue;
             if (match_unit("gb", "gigabytes")) continue;
             if (match_unit("mb", "megabytes")) continue;
             if (match_unit("kb", "kilobytes")) continue;
@@ -908,6 +1099,8 @@ std::string normalize_english_text(const std::string& text) {
             if (match_unit("ms", "milliseconds")) continue;
 
             out += spoken;
+            // Always separate glued letter suffixes (e.g. 82M -> "eighty two M", 26B -> "twenty six B", 4K -> "four K", 24x -> "twenty four x")
+            ensure_trailing_space_if_alpha();
             continue;
         }
         out.push_back(pre[i]);
@@ -1291,7 +1484,7 @@ std::vector<std::string> word_to_arpabet(const std::string& word) {
             case 'l': push_dedup_consonant(dst, "L"); break;
             case 'm': push_dedup_consonant(dst, "M"); break;
             case 'n': push_dedup_consonant(dst, "N"); break;
-            case 'o': dst.push_back((magic_e || open_final_vowel) ? "OW" : "AA"); break;
+            case 'o': dst.push_back((magic_e || open_final_vowel || idx == len - 1) ? "OW" : "AA"); break;
             case 'p': push_dedup_consonant(dst, "P"); break;
             case 'q': push_dedup_consonant(dst, "K"); break;
             case 'r': push_dedup_consonant(dst, "R"); break;

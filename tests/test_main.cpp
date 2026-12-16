@@ -38,6 +38,25 @@ int main() {
           norm.find("one hundred percent") != std::string::npos,
           "Normalize years/tech/units -> '" + norm + "'");
 
+    // 2b. Glued number+letter tokens (82M, 26B, 4K, AVX2), ordinals, versions, comma numbers, signed dB, currency scale
+    std::string norm2 = haven_voice::normalize_english_text("Kokoro 82M, Gemma 26B, 4K, AVX2, v1.0.0, 1st 2nd 3rd 21st, 48,000 Hz, -18 dB, $5M, 3.5GHz.");
+    check(norm2.find("eighty two M") != std::string::npos &&
+          norm2.find("twenty six B") != std::string::npos &&
+          norm2.find("four K") != std::string::npos &&
+          norm2.find("AVX two") != std::string::npos &&
+          norm2.find("version one point zero point zero") != std::string::npos &&
+          norm2.find("first second third twenty first") != std::string::npos &&
+          norm2.find("forty eight thousand hertz") != std::string::npos &&
+          norm2.find("minus eighteen decibels") != std::string::npos &&
+          norm2.find("five million dollars") != std::string::npos &&
+          norm2.find("three point five gigahertz") != std::string::npos,
+          "Normalize glued alphanumeric/ordinals/versions/units -> '" + norm2 + "'");
+
+    // Verify 82M encodes cleanly as "eighty two M" (/ˈAti tˈu ˈɛm/), NOT fused "twoM"
+    auto enc_82m = haven_voice::encode_kokoro_tokens("Kokoro 82M");
+    check(enc_82m.ipa.find("t\xCB\x88u \xCB\x88\xC9\x9Bm") != std::string::npos,
+          "Phonology 'Kokoro 82M' -> '" + enc_82m.ipa + "'");
+
     // 3. Kokoro v1.0 Misaki IPA token encoding & stress placement
     auto enc = haven_voice::encode_kokoro_tokens("Hello Ash, Haven Voice is online!");
     check(enc.tokens.size() > 10 && enc.tokens.front() == 0 && enc.tokens.back() == 0 && !enc.ipa.empty(),
