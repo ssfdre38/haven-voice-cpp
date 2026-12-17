@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(haven_voice VERSION 1.0.0 LANGUAGES CXX)
+project(haven_voice VERSION 2.0.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -38,7 +38,10 @@ add_library(haven_voice_core STATIC
     src/g2p.cpp
     src/voice_bank.cpp
     src/audio_dsp.cpp
+    src/safetensors.cpp
     src/ort_session.cpp
+    src/phonon_engine.cpp
+    src/piper_engine.cpp
     src/voice_engine.cpp
 )
 

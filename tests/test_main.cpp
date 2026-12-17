@@ -4,6 +4,8 @@
 #include "haven_voice/audio_dsp.hpp"
 #include "haven_voice/cmudict.hpp"
 #include "haven_voice/g2p.hpp"
+#include "haven_voice/phonon_engine.hpp"
+#include "haven_voice/safetensors.hpp"
 #include "haven_voice/voice_bank.hpp"
 #include "haven_voice/voice_engine.hpp"
 
@@ -113,29 +115,99 @@ int main() {
           wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E',
           "Broadcast mastering & 24kHz WAV RIFF encoding (" + std::to_string(wav.size()) + " bytes)");
 
-    // 6. Live Kokoro-82M neural synthesis test if local pack is installed
-    auto neural_dir = haven_voice::VoiceEngine::discover_neural_dir({});
+    // 5b. Clean-room JSON parser, BF16/F16 conversion & Phonon Unigram tokenizer
+    check(std::fabs(haven_voice::bf16_to_f32(0x3F80u) - 1.0f) < 1e-6f &&
+          std::fabs(haven_voice::bf16_to_f32(0xBF00u) + 0.5f) < 1e-6f &&
+          std::fabs(haven_voice::f16_to_f32(0x3C00u) - 1.0f) < 1e-6f &&
+          std::fabs(haven_voice::f16_to_f32(0xC000u) + 2.0f) < 1e-6f,
+          "BF16 & F16 IEEE conversion accuracy");
+
+    {
+        haven_voice::PhononUnigramTokenizer utok;
+        std::string uerr;
+        const std::string mini_tok = R"JSON({
+            "added_tokens": [],
+            "model": {
+                "type": "Unigram",
+                "unk_id": 0,
+                "vocab": [
+                    ["<unk>", 0.0],
+                    ["\u2581", -2.0],
+                    ["\u2581Hello", -1.0],
+                    ["\u2581world", -1.0],
+                    ["!", -1.5],
+                    ["<0x3F>", -8.0]
+                ]
+            }
+        })JSON";
+        check(utok.load_from_json_text(mini_tok, uerr), "Load mini Phonon Unigram tokenizer");
+        auto ids = utok.encode("Hello world!");
+        check(ids.size() == 3 && ids[0] == 2 && ids[1] == 3 && ids[2] == 4,
+              "Phonon Unigram Viterbi encode -> [2, 3, 4]");
+        check(utok.decode(ids) == "Hello world!", "Phonon Unigram round-trip decode");
+        std::string prep;
+        int after_eos = 0;
+        check(haven_voice::PhononUnigramTokenizer::prepare_text("hey daniel", prep, after_eos) &&
+              prep == "Hey daniel." && after_eos == 3,
+              "Phonon prepare_text short utterance framing -> '" + prep + "'");
+    }
+
+    // 6. Live Multi-Backend neural synthesis tests (Kokoro-82M ONNX + Native C++20 Gradium Phonon)
+    haven_voice::VoiceEngineConfig vcfg;
+    vcfg.models_dir = haven_voice::VoiceEngine::discover_neural_dir({});
+    vcfg.threads = 0;
+    vcfg.apply_mastering = true;
     haven_voice::VoiceEngine engine;
     std::string err;
-    if (engine.initialize(haven_voice::VoiceEngineConfig{neural_dir, 0, true}, err)) {
+    if (engine.initialize(vcfg, err)) {
         auto tel = engine.telemetry();
-        check(tel.base_voices >= 50 && tel.custom_presets >= 4,
-              "Loaded Kokoro voice bank (" + std::to_string(tel.base_voices) + " base + " + std::to_string(tel.custom_presets) + " presets)");
+        if (tel.kokoro_loaded) {
+            check(tel.base_voices >= 50 && tel.custom_presets >= 4,
+                  "Loaded Kokoro voice bank (" + std::to_string(tel.base_voices) + " base + " + std::to_string(tel.custom_presets) + " presets)");
 
-        auto synth = engine.synthesize(haven_voice::SynthesisRequest{
-            "*smiles warmly* Haven Voice C++20 is online and running 100% locally on your hardware.",
-            "ash", 1.0f, true, true
-        });
-        check(synth.ok && synth.pcm_24k.size() > 12000,
-              "Live neural synthesis ('ash'): " + std::to_string(synth.audio_sec) + "s in " + std::to_string(synth.elapsed_ms) + " ms");
+            haven_voice::SynthesisRequest kreq;
+            kreq.model = "kokoro";
+            kreq.text = "*smiles warmly* Haven Voice C++20 is online and running 100% locally on your hardware.";
+            kreq.voice = "af_heart";
+            auto synth = engine.synthesize(kreq);
+            check(synth.ok && synth.backend == "kokoro-82m" && synth.pcm_24k.size() > 12000,
+                  "Live Kokoro-82M synthesis ('af_heart'): " + std::to_string(synth.audio_sec) + "s in " + std::to_string(synth.elapsed_ms) + " ms");
 
-        // Verify non-silent audio energy
-        double sum_sq = 0.0;
-        for (float s : synth.pcm_24k) sum_sq += static_cast<double>(s) * s;
-        double rms = std::sqrt(sum_sq / static_cast<double>(synth.pcm_24k.size()));
-        check(rms > 0.02 && rms < 0.5, "Broadcast-mastered neural speech RMS=" + std::to_string(rms));
+            double sum_sq = 0.0;
+            for (float s : synth.pcm_24k) sum_sq += static_cast<double>(s) * s;
+            double rms = std::sqrt(sum_sq / static_cast<double>(synth.pcm_24k.size()));
+            check(rms > 0.02 && rms < 0.5, "Broadcast-mastered Kokoro speech RMS=" + std::to_string(rms));
+        }
+
+        if (tel.phonon_loaded) {
+            check(tel.phonon_voices >= 1,
+                  "Loaded Bare-Metal C++20 Gradium Phonon (" + std::to_string(tel.phonon_voices) + " voices, zero MLX)");
+
+            haven_voice::SynthesisRequest preq;
+            preq.model = "auto";
+            preq.text = "Hey Daniel, Ash is online on bare metal Phonon.";
+            preq.voice = "Harper";
+            preq.seed = 42;
+            auto psynth = engine.synthesize(preq);
+            double rtf = (psynth.audio_sec > 1e-4) ? ((psynth.elapsed_ms / 1000.0) / psynth.audio_sec) : 99.0;
+            check(psynth.ok && psynth.backend == "phonon" && psynth.pcm_24k.size() > 12000,
+                  "Live C++20 Phonon auto-routed synthesis ('Harper'): " + std::to_string(psynth.audio_sec) +
+                  "s in " + std::to_string(psynth.elapsed_ms) + " ms (RTF=" + std::to_string(rtf) + "x)");
+
+            double sum_sq = 0.0;
+            bool all_finite = true;
+            for (float s : psynth.pcm_24k) {
+                if (!std::isfinite(s)) { all_finite = false; break; }
+                sum_sq += static_cast<double>(s) * s;
+            }
+            double rms = std::sqrt(sum_sq / static_cast<double>(psynth.pcm_24k.size()));
+            check(all_finite && rms > 0.02 && rms < 0.5,
+                  "Phonon Harper audio finite & broadcast RMS=" + std::to_string(rms));
+        } else {
+            std::cout << "INFO: Skipping live Phonon synthesis test (no local Phonon checkpoint found)\n";
+        }
     } else {
-        std::cout << "INFO: Skipping live Kokoro ONNX synthesis test (pack not found: " << err << ")\n";
+        std::cout << "INFO: Skipping live synthesis tests (no models found: " << err << ")\n";
     }
 
     std::cout << "ALL_" << g_passed << "_HAVEN_VOICE_TESTS_PASSED\n";

@@ -222,6 +222,14 @@ void send_json(socket_t sock, int status, const char* status_text, const std::st
 
 std::string build_health_json(const haven_voice::VoiceEngine& engine) {
     auto t = engine.telemetry();
+    auto models = engine.list_models();
+    std::string runtimes;
+    for (size_t i = 0; i < models.size(); ++i) {
+        if (i > 0) runtimes += "+";
+        runtimes += models[i].id;
+    }
+    if (runtimes.empty()) runtimes = "standby";
+
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(3)
        << "{"
@@ -229,10 +237,18 @@ std::string build_health_json(const haven_voice::VoiceEngine& engine) {
        << "\"status\":\"" << (t.loaded ? "ok" : "standby") << "\","
        << "\"engine\":\"haven-voice\","
        << "\"version\":\"" << json_escape(t.version) << "\","
-       << "\"runtime\":\"kokoro-82m-onnx\","
+       << "\"runtime\":\"" << json_escape(runtimes) << "\","
        << "\"ort_version\":\"" << json_escape(t.runtime_version) << "\","
        << "\"model_loaded\":" << (t.loaded ? "true" : "false") << ","
-       << "\"voices_count\":" << t.base_voices << ","
+       << "\"backends\":{"
+       << "\"phonon\":{\"loaded\":" << (t.phonon_loaded ? "true" : "false") << ",\"voices\":" << t.phonon_voices << ",\"source\":\"" << json_escape(t.phonon_source) << "\"},"
+       << "\"kokoro\":{\"loaded\":" << (t.kokoro_loaded ? "true" : "false") << ",\"voices\":" << t.base_voices << ",\"presets\":" << t.custom_presets << "},"
+       << "\"piper\":{\"loaded\":" << (t.piper_loaded ? "true" : "false") << ",\"voices\":" << t.piper_voices << "}"
+       << "},"
+       << "\"voices_count\":" << (t.base_voices + t.phonon_voices + t.piper_voices) << ","
+       << "\"phonon_voices_count\":" << t.phonon_voices << ","
+       << "\"kokoro_voices_count\":" << t.base_voices << ","
+       << "\"piper_voices_count\":" << t.piper_voices << ","
        << "\"custom_presets_count\":" << t.custom_presets << ","
        << "\"sample_rate\":" << t.sample_rate << ","
        << "\"avx2\":" << (t.avx2 ? "true" : "false") << ","
@@ -241,6 +257,24 @@ std::string build_health_json(const haven_voice::VoiceEngine& engine) {
        << "\"avg_rtf\":" << t.avg_rtf << ","
        << "\"uptime_sec\":" << t.uptime_sec
        << "}";
+    return ss.str();
+}
+
+std::string build_models_json(const haven_voice::VoiceEngine& engine) {
+    auto models = engine.list_models();
+    std::ostringstream ss;
+    ss << "{\"object\":\"list\",\"ok\":true,\"data\":[";
+    for (size_t i = 0; i < models.size(); ++i) {
+        if (i > 0) ss << ",";
+        ss << "{\"id\":\"" << json_escape(models[i].id) << "\","
+           << "\"object\":\"model\","
+           << "\"owned_by\":\"haven-voice\","
+           << "\"name\":\"" << json_escape(models[i].name) << "\","
+           << "\"runtime\":\"" << json_escape(models[i].runtime) << "\","
+           << "\"voices_count\":" << models[i].voices_count << ","
+           << "\"source\":\"" << json_escape(models[i].source_path) << "\"}";
+    }
+    ss << "]}";
     return ss.str();
 }
 
@@ -277,46 +311,79 @@ std::string build_voices_json(haven_voice::VoiceEngine& engine) {
 
 const char* kIndexHtml = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Haven Voice C++20 — Sovereign Neural Speech Engine</title>
+<title>Haven Voice C++20 — Multi-Model Sovereign Neural Speech Engine</title>
 <style>
 body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#090b10;color:#e5e7eb;display:flex;justify-content:center;padding:32px 16px}
-.card{max-width:680px;width:100%;background:#111520;border:1px solid #242b3d;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
-h1{margin:0 0 6px;font-size:20px;color:#fff} .sub{color:#9ca3af;font-size:13px;margin-bottom:18px}
+.card{max-width:740px;width:100%;background:#111520;border:1px solid #242b3d;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.45)}
+h1{margin:0 0 6px;font-size:20px;color:#fff;display:flex;align-items:center;gap:8px}
+.badge{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(139,92,246,.18);border:1px solid rgba(139,92,246,.4);color:#c4b5fd}
+.sub{color:#9ca3af;font-size:13px;margin-bottom:16px}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 select,input,textarea{background:#0b0e16;color:#f3f4f6;border:1px solid #2a3347;border-radius:10px;padding:10px 12px;font:inherit;font-size:13.5px}
-select{flex:1;min-width:200px} textarea{width:100%;box-sizing:border-box;min-height:92px;resize:vertical}
+select{flex:1;min-width:170px} textarea{width:100%;box-sizing:border-box;min-height:92px;resize:vertical}
 button{background:linear-gradient(135deg,#8b5cf6,#06b6d4);color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}
 #meta{font-size:12px;color:#34d399;margin:10px 0} audio{width:100%;margin-top:8px}
 </style></head><body><div class="card">
-<h1>🎙️ Haven Voice C++20</h1>
+<h1>🎙️ Haven Voice C++20 <span class="badge">MULTI-MODEL</span></h1>
 <div class="sub" id="status">Loading bare-metal neural voice telemetry…</div>
 <div class="row">
+  <select id="model" onchange="filterVoices()" title="Neural Voice Model">
+    <option value="auto">Auto (Smart Route)</option>
+  </select>
   <select id="voice"></select>
-  <input id="speed" type="number" step="0.05" min="0.5" max="2.0" value="1.0" style="width:90px" title="Speed">
+  <input id="speed" type="number" step="0.05" min="0.5" max="2.0" value="1.0" style="width:82px" title="Speed">
   <button id="go" onclick="speak()">▶ Synthesize 24kHz</button>
 </div>
-<textarea id="txt">Hey! Haven Voice C++20 is online, running Kokoro 82M natively on your hardware with zero Python and zero cloud calls.</textarea>
+<textarea id="txt">Hey Daniel! Haven Voice C++20 is online, running Phonon and Kokoro 82M natively on bare-metal AVX2 with zero Python and zero Apple MLX.</textarea>
 <div id="meta"></div>
 <audio id="player" controls></audio>
 </div><script>
-async function init(){
-  const h=await (await fetch('/health')).json();
-  document.getElementById('status').textContent=`${h.engine} v${h.version} · ${h.runtime} · ORT ${h.ort_version} · ${h.voices_count} studio voices + ${h.custom_presets_count} Vocal Forge presets · AVX2=${h.avx2?'ON':'OFF'}`;
-  const v=await (await fetch('/v1/audio/voices')).json();
+let allVoices=[];
+function filterVoices(){
+  const m=document.getElementById('model').value;
   const sel=document.getElementById('voice');
-  sel.innerHTML=(v.data||[]).map(x=>`<option value="${x.id}">${x.name} [${x.engine}]</option>`).join('');
+  const prev=sel.value;
+  const filtered=allVoices.filter(x=>{
+    if(m==='auto') return true;
+    if(m==='phonon') return x.engine==='phonon';
+    if(m==='kokoro-82m') return x.engine==='kokoro-82m'||x.engine==='vocal-forge-preset';
+    if(m==='piper') return x.engine==='piper';
+    return true;
+  });
+  sel.innerHTML=filtered.map(x=>`<option value="${x.id}">${x.name} [${x.engine}]</option>`).join('');
+  if(filtered.some(x=>x.id===prev)) sel.value=prev;
+}
+async function init(){
+  const [h,m,v]=await Promise.all([
+    fetch('/health').then(r=>r.json()),
+    fetch('/v1/models').then(r=>r.json()),
+    fetch('/v1/audio/voices').then(r=>r.json())
+  ]);
+  const parts=[];
+  if(h.backends?.phonon?.loaded) parts.push(`Phonon C++20 (${h.backends.phonon.voices} voices)`);
+  if(h.backends?.kokoro?.loaded) parts.push(`Kokoro-82M (${h.backends.kokoro.voices}+${h.backends.kokoro.presets})`);
+  if(h.backends?.piper?.loaded) parts.push(`Piper VITS (${h.backends.piper.voices})`);
+  document.getElementById('status').textContent=`${h.engine} v${h.version} · ${parts.join(' · ')} · AVX2=${h.avx2?'ON':'OFF'}`;
+  const msel=document.getElementById('model');
+  (m.data||[]).forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=`${x.name} (${x.voices_count})`;msel.appendChild(o);});
+  allVoices=v.data||[];
+  filterVoices();
+  const harper=allVoices.find(x=>x.id==='phonon:Harper'||x.id==='phonon:ash');
+  if(harper) document.getElementById('voice').value=harper.id;
 }
 async function speak(){
   const btn=document.getElementById('go'); btn.disabled=true;
   const t0=performance.now();
   try{
     const r=await fetch('/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({model:'haven-voice',input:document.getElementById('txt').value,voice:document.getElementById('voice').value,speed:parseFloat(document.getElementById('speed').value)||1.0,response_format:'wav'})});
+      body:JSON.stringify({model:document.getElementById('model').value,input:document.getElementById('txt').value,voice:document.getElementById('voice').value,speed:parseFloat(document.getElementById('speed').value)||1.0,response_format:'wav'})});
     if(!r.ok) throw new Error(await r.text());
     const blob=await r.blob();
     const ms=(performance.now()-t0).toFixed(0);
-    document.getElementById('meta').textContent=`Synthesized ${(blob.size/1024).toFixed(1)} KB WAV in ${ms} ms (RTF: ${r.headers.get('X-Haven-Voice-RTF')||'?'}x)`;
+    const bk=r.headers.get('X-Haven-Voice-Backend')||'?';
+    const vn=r.headers.get('X-Haven-Voice-Voice')||'?';
+    document.getElementById('meta').textContent=`[${bk} · ${vn}] Synthesized ${(blob.size/1024).toFixed(1)} KB WAV in ${ms} ms (RTF: ${r.headers.get('X-Haven-Voice-RTF')||'?'}x)`;
     const p=document.getElementById('player'); p.src=URL.createObjectURL(blob); p.play();
   }catch(e){document.getElementById('meta').textContent='Error: '+e.message;}
   finally{btn.disabled=false;}
@@ -424,6 +491,10 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
         send_json(client, 200, "OK", build_health_json(*engine));
         return;
     }
+    if (method == "GET" && (path == "/v1/models" || path == "/api/models")) {
+        send_json(client, 200, "OK", build_models_json(*engine));
+        return;
+    }
     if (method == "GET" && (path == "/v1/audio/voices" || path == "/api/voices")) {
         send_json(client, 200, "OK", build_voices_json(*engine));
         return;
@@ -448,10 +519,14 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
     }
     if (method == "POST" && (path == "/v1/audio/speech" || path == "/api/tts")) {
         haven_voice::SynthesisRequest sreq;
+        json_get_string(body, "model", sreq.model);
         if (!json_get_string(body, "input", sreq.text))
             json_get_string(body, "text", sreq.text);
         json_get_string(body, "voice", sreq.voice);
         json_get_float(body, "speed", sreq.speed);
+        json_get_float(body, "temperature", sreq.temperature);
+        float seed_f = -1.0f;
+        if (json_get_float(body, "seed", seed_f)) sreq.seed = static_cast<int64_t>(seed_f);
         std::string fmt = "wav";
         if (!json_get_string(body, "response_format", fmt))
             json_get_string(body, "format", fmt);
@@ -475,6 +550,8 @@ void handle_client(socket_t client, haven_voice::VoiceEngine* engine, const std:
         std::ostringstream extra;
         extra << std::fixed << std::setprecision(3)
               << "X-Haven-Voice-Engine: haven-voice\r\n"
+              << "X-Haven-Voice-Backend: " << res.backend << "\r\n"
+              << "X-Haven-Voice-Voice: " << res.resolved_voice << "\r\n"
               << "X-Haven-Voice-Duration: " << res.audio_sec << "\r\n"
               << "X-Haven-Voice-RTF: " << rtf << "\r\n";
 
@@ -505,15 +582,21 @@ int main(int argc, char** argv) {
         if (arg == "--host") host = next();
         else if (arg == "--port" || arg == "-p") port = std::atoi(next().c_str());
         else if (arg == "--models-dir") cfg.models_dir = next();
+        else if (arg == "--phonon-dir") cfg.phonon_source = next();
+        else if (arg == "--phonon-voices-dir") cfg.phonon_voice_dirs.emplace_back(next());
+        else if (arg == "--piper-dir") cfg.piper_dir = next();
         else if (arg == "--threads" || arg == "-t") cfg.threads = std::atoi(next().c_str());
         else if (arg == "--api-key") api_key = next();
         else if (arg == "--help" || arg == "-h") {
-            std::cout << "haven-voice-server v" HAVEN_VOICE_VERSION "\n"
-                      << "  --host <ip>         Bind IP (default: 127.0.0.1)\n"
-                      << "  --port <port>       Listen port (default: 11440)\n"
-                      << "  --models-dir <dir>  Kokoro neural directory (default: auto-discover)\n"
-                      << "  --threads <int>     CPU intra-op threads (default: auto)\n"
-                      << "  --api-key <key>     Optional Bearer API key\n";
+            std::cout << "haven-voice-server v" HAVEN_VOICE_VERSION " (Multi-Model Sovereign Neural Speech Server)\n"
+                      << "  --host <ip>               Bind IP (default: 127.0.0.1)\n"
+                      << "  --port <port>             Listen port (default: 11440)\n"
+                      << "  --models-dir <dir>        Kokoro-82M neural directory (default: auto-discover)\n"
+                      << "  --phonon-dir <path>       Phonon HF folder or Ollama manifest (default: auto-discover)\n"
+                      << "  --phonon-voices-dir <dir> Extra Phonon *.safetensors speaker folder\n"
+                      << "  --piper-dir <dir>         Piper VITS *.onnx + *.onnx.json directory\n"
+                      << "  --threads <int>           CPU inference threads (default: auto)\n"
+                      << "  --api-key <key>           Optional Bearer API key\n";
             return 0;
         }
     }
@@ -567,11 +650,18 @@ int main(int argc, char** argv) {
 
     auto tel = engine.telemetry();
     std::cout << "==============================================================\n"
-              << "  HAVEN VOICE C++20 SERVER v" HAVEN_VOICE_VERSION " - ONLINE\n"
-              << "  Endpoint : http://" << host << ":" << port << "\n"
-              << "  Engine   : Kokoro-82M Neural ONNX (ORT " << tel.runtime_version << ")\n"
-              << "  Voices   : " << tel.base_voices << " studio + " << tel.custom_presets << " Vocal Forge presets\n"
-              << "  SIMD     : AVX2/FMA " << (tel.avx2 ? "ENABLED" : "OFF") << " · 24 kHz Broadcast Mastering\n"
+              << "  HAVEN VOICE C++20 SERVER v" HAVEN_VOICE_VERSION " - ONLINE (MULTI-MODEL)\n"
+              << "  Endpoint : http://" << host << ":" << port << "\n";
+    if (tel.phonon_loaded) {
+        std::cout << "  Phonon   : Bare-Metal C++20/AVX2 (" << tel.phonon_voices << " voices, zero MLX) [" << tel.phonon_source << "]\n";
+    }
+    if (tel.kokoro_loaded) {
+        std::cout << "  Kokoro   : Kokoro-82M ONNX (ORT " << tel.runtime_version << ", " << tel.base_voices << " voices + " << tel.custom_presets << " presets)\n";
+    }
+    if (tel.piper_loaded) {
+        std::cout << "  Piper    : Piper VITS ONNX (" << tel.piper_voices << " voices)\n";
+    }
+    std::cout << "  SIMD     : AVX2/FMA " << (tel.avx2 ? "ENABLED" : "OFF") << " · 24 kHz Broadcast Mastering\n"
               << "==============================================================\n"
               << std::flush;
 
